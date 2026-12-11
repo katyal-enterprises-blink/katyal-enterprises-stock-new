@@ -1,27 +1,43 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>KATYAL ENTERPRISES SSTOCK</title>
-<script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101827;color:white;font-family:Arial;padding:18px}
-.card{max-width:650px;margin:25px auto;background:#1e293b;padding:22px;border-radius:14px}
+.card{max-width:750px;margin:25px auto;background:#1e293b;padding:22px;border-radius:14px}
 h2{text-align:center;color:#4ade80}
-input,textarea,button{width:100%;padding:13px;margin:8px 0;border:0;border-radius:7px;font-size:15px}
-input,textarea{background:white;color:#111}
+input,textarea,select,button{width:100%;padding:13px;margin:8px 0;border:0;border-radius:7px;font-size:15px}
+input,textarea,select{background:white;color:#111}
 button{background:#16a34a;color:white;font-weight:bold;cursor:pointer}
 button:disabled{opacity:.5}
 .secondary{background:#475569}
 .danger{background:#dc2626}
-.hidden{display:none}
-.product{background:#334155;padding:13px;margin:12px 0;border-radius:9px}
+.hidden{display:none!important}
+.product,.order{background:#334155;padding:13px;margin:12px 0;border-radius:9px}
 .product img{width:100%;max-height:190px;object-fit:contain;background:white;border-radius:7px}
 .price{color:#4ade80}
 #message{text-align:center;margin:15px 0;overflow-wrap:anywhere}
 label{display:block;margin-top:10px;color:#cbd5e1}
+.order p,.product p{overflow-wrap:anywhere}
+.detail-panel{background:#0f172a;padding:15px;border-radius:9px;margin-top:12px;overflow-wrap:anywhere}
+.order-actions{display:flex;gap:8px;flex-wrap:wrap}
+.order-actions button{flex:1;min-width:120px}
+hr{border:0;border-top:1px solid #475569;margin:22px 0}
+.invoice{background:white;color:#111;padding:20px;border-radius:8px;margin-top:15px}
+.invoice table{width:100%;border-collapse:collapse;margin:15px 0}
+.invoice th,.invoice td{border:1px solid #ccc;padding:8px;text-align:left}
+@media print{
+ body{background:white;padding:0}
+ body *{visibility:hidden}
+ #invoiceArea,#invoiceArea *{visibility:visible}
+ #invoiceArea{position:absolute;left:0;top:0;width:100%;background:white;color:black}
+ .no-print{display:none!important}
+}
 </style>
 </head>
 <body>
@@ -49,23 +65,24 @@ label{display:block;margin-top:10px;color:#cbd5e1}
 <input id="purchasePrice" type="number" step="0.01" min="0" placeholder="Purchase Price">
 <input id="stock" type="number" step="1" min="0" placeholder="Stock Quantity">
 <textarea id="description" placeholder="Product Description"></textarea>
-
 <label>Product Image (Required for new products)</label>
 <input id="image" type="file" accept="image/*">
-
 <p id="profit" class="price">Profit: ₹0.00</p>
-
 <button id="saveButton" onclick="saveProduct()">SAVE PRODUCT</button>
 <button class="secondary hidden" id="cancelButton" onclick="resetForm()">CANCEL EDIT</button>
 
 <hr>
 <h3>All Products</h3>
-<input id="productSearch" type="search"
-placeholder="Search by Product Name or Barcode"
-oninput="searchProducts()">
-
+<input id="productSearch" type="search" placeholder="Search by Product Name or Barcode" oninput="renderProducts()">
 <button class="secondary" onclick="loadProducts()">REFRESH PRODUCTS</button>
 <div id="products"></div>
+
+<hr>
+<h3>Customer Orders</h3>
+<button class="secondary" onclick="loadOrders()">REFRESH ORDERS</button>
+<div id="orders"></div>
+<div id="orderDetails"></div>
+<div id="invoiceArea"></div>
 </div>
 
 <div id="message">Connecting to database...</div>
@@ -74,21 +91,22 @@ oninput="searchProducts()">
 <script>
 const SUPABASE_URL="https://kibmtzsycgcshyxwvazx.supabase.co";
 const SUPABASE_KEY="sb_publishable_kTX7g1awChSj717NKvaqAA_6Tjn2kkc";
-
 const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
 let editingId=null;
 let currentImage=null;
 let allProducts=[];
+let allOrders=[];
 
-function msg(t){
- document.getElementById("message").textContent=t;
+function msg(t){document.getElementById("message").textContent=t}
+function val(id){return document.getElementById(id).value.trim()}
+function money(n){return Number(n||0).toFixed(2)}
+function safe(v){
+ return String(v??"").replace(/[&<>"']/g,c=>({
+ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ }[c]));
 }
-function val(id){
- return document.getElementById(id).value.trim();
-}
-function money(n){
- return Number(n||0).toFixed(2);
-}
+
 function calculateProfit(){
  const sp=Number(val("sellingPrice")||0);
  const pp=Number(val("purchasePrice")||0);
@@ -118,9 +136,7 @@ async function login(){
  }catch(e){
   await db.auth.signOut();
   msg("Login failed: "+e.message);
- }finally{
-  b.disabled=false;
- }
+ }finally{b.disabled=false}
 }
 
 function showDashboard(){
@@ -128,6 +144,7 @@ function showDashboard(){
  document.getElementById("dashboard").classList.remove("hidden");
  msg("Admin verified successfully.");
  loadProducts();
+ loadOrders();
 }
 
 async function logout(){
@@ -135,11 +152,17 @@ async function logout(){
  document.getElementById("dashboard").classList.add("hidden");
  document.getElementById("login").classList.remove("hidden");
  allProducts=[];
+ allOrders=[];
  document.getElementById("products").innerHTML="";
+ document.getElementById("orders").innerHTML="";
+ document.getElementById("orderDetails").innerHTML="";
+ document.getElementById("invoiceArea").innerHTML="";
  document.getElementById("productSearch").value="";
  resetForm();
  msg("Logged out successfully.");
 }
+
+/* PRODUCTS */
 
 async function loadProducts(){
  const box=document.getElementById("products");
@@ -150,13 +173,7 @@ async function loadProducts(){
   if(r.error) throw r.error;
   allProducts=r.data||[];
   renderProducts();
- }catch(e){
-  box.textContent="Error: "+e.message;
- }
-}
-
-function searchProducts(){
- renderProducts();
+ }catch(e){box.textContent="Error: "+e.message}
 }
 
 function renderProducts(){
@@ -178,17 +195,17 @@ function renderProducts(){
   const item=document.createElement("div");
   item.className="product";
 
-  const img=document.createElement("img");
-  img.src=p.image_url||"";
-  img.alt=p.product_name||"Product";
-  img.onerror=()=>img.style.display="none";
-  if(!p.image_url) img.style.display="none";
-  item.appendChild(img);
+  if(p.image_url){
+   const img=document.createElement("img");
+   img.src=p.image_url;
+   img.alt=p.product_name||"Product";
+   img.onerror=()=>img.style.display="none";
+   item.appendChild(img);
+  }
 
-  const details=document.createElement("div");
   const heading=document.createElement("h3");
   heading.textContent=p.product_name||"";
-  details.appendChild(heading);
+  item.appendChild(heading);
 
   const fields=[
    ["Barcode: ",p.barcode||"Not added"],
@@ -206,9 +223,8 @@ function renderProducts(){
    const para=document.createElement("p");
    para.textContent=f[0]+f[1];
    if(i===5) para.className="price";
-   details.appendChild(para);
+   item.appendChild(para);
   });
-  item.appendChild(details);
 
   const edit=document.createElement("button");
   edit.textContent="EDIT";
@@ -286,12 +302,9 @@ async function saveProduct(){
   msg(editingId?"Product updated!":"Product added successfully!");
   resetForm();
   await loadProducts();
-
  }catch(e){
   msg("Error: "+e.message);
- }finally{
-  button.disabled=false;
- }
+ }finally{button.disabled=false}
 }
 
 function editProduct(p){
@@ -334,15 +347,201 @@ async function deleteProduct(id){
   if(r.error) throw r.error;
   msg("Product deleted successfully.");
   await loadProducts();
+ }catch(e){msg("Delete failed: "+e.message)}
+}
+
+/* ORDERS */
+
+async function loadOrders(){
+ const box=document.getElementById("orders");
+ box.textContent="Loading orders...";
+ document.getElementById("orderDetails").innerHTML="";
+ document.getElementById("invoiceArea").innerHTML="";
+
+ try{
+  await verifyAdmin();
+
+  const r=await db.from("orders")
+   .select("id,order_number,customer_name,whatsapp_number,delivery_address,total_amount,status,created_at")
+   .order("created_at",{ascending:false});
+
+  if(r.error) throw r.error;
+  allOrders=r.data||[];
+  renderOrders();
  }catch(e){
-  msg("Delete failed: "+e.message);
+  box.textContent="Unable to load orders: "+e.message;
  }
+}
+
+function renderOrders(){
+ const box=document.getElementById("orders");
+ box.innerHTML="";
+
+ if(!allOrders.length){
+  box.textContent="No customer orders found.";
+  return;
+ }
+
+ allOrders.forEach(o=>{
+  const div=document.createElement("div");
+  div.className="order";
+
+  const title=document.createElement("h3");
+  title.textContent=o.order_number;
+  div.appendChild(title);
+
+  const details=[
+   "Customer: "+o.customer_name,
+   "Mobile: "+o.whatsapp_number,
+   "Total: ₹"+money(o.total_amount),
+   "Status: "+o.status,
+   "Date: "+new Date(o.created_at).toLocaleString("en-IN")
+  ];
+
+  details.forEach(t=>{
+   const p=document.createElement("p");
+   p.textContent=t;
+   div.appendChild(p);
+  });
+
+  const actions=document.createElement("div");
+  actions.className="order-actions";
+
+  const view=document.createElement("button");
+  view.textContent="VIEW DETAILS";
+  view.onclick=()=>viewOrder(o.id);
+  actions.appendChild(view);
+
+  const invoice=document.createElement("button");
+  invoice.textContent="VIEW INVOICE";
+  invoice.className="secondary";
+  invoice.onclick=()=>viewOrder(o.id,true);
+  actions.appendChild(invoice);
+
+  div.appendChild(actions);
+  box.appendChild(div);
+ });
+}
+
+async function viewOrder(orderId,showInvoice=false){
+ const box=document.getElementById("orderDetails");
+ const invoiceBox=document.getElementById("invoiceArea");
+ box.textContent="Loading order details...";
+ invoiceBox.innerHTML="";
+
+ try{
+  await verifyAdmin();
+
+  const order=allOrders.find(o=>o.id===orderId);
+  if(!order) throw new Error("Order not found.");
+
+  const r=await db.from("order_items")
+   .select("id,order_id,product_id,product_name,quantity,unit_price,line_total")
+   .eq("order_id",orderId);
+
+  if(r.error) throw r.error;
+
+  const items=r.data||[];
+
+  box.innerHTML=`
+   <div class="detail-panel">
+    <h3>Order Details</h3>
+    <p><b>Order:</b> ${safe(order.order_number)}</p>
+    <p><b>Customer:</b> ${safe(order.customer_name)}</p>
+    <p><b>Mobile:</b> ${safe(order.whatsapp_number)}</p>
+    <p><b>Address:</b> ${safe(order.delivery_address||"Not available")}</p>
+    <p><b>Date:</b> ${safe(new Date(order.created_at).toLocaleString("en-IN"))}</p>
+    <h3>Items</h3>
+    ${items.map(i=>`
+     <p>${safe(i.product_name)} — Qty: ${Number(i.quantity)}
+     — ₹${money(i.unit_price)} each
+     — Total: ₹${money(i.line_total)}</p>
+    `).join("")}
+    <h3 class="price">Grand Total: ₹${money(order.total_amount)}</h3>
+    <label>Update Order Status</label>
+    <select id="statusSelect">
+     ${["pending","confirmed","processing","shipped","delivered","cancelled"].map(s=>
+      `<option value="${s}" ${order.status===s?"selected":""}>${s.toUpperCase()}</option>`
+     ).join("")}
+    </select>
+    <button onclick="updateOrderStatus(${order.id})">UPDATE STATUS</button>
+    <button class="secondary" onclick="makeInvoice(${order.id})">GENERATE INVOICE</button>
+   </div>
+  `;
+
+  selectedOrder=order;
+  selectedOrderItems=items;
+
+  if(showInvoice) makeInvoice(orderId);
+
+ }catch(e){
+  box.textContent="Error: "+e.message;
+ }
+}
+
+async function updateOrderStatus(orderId){
+ try{
+  await verifyAdmin();
+
+  const status=document.getElementById("statusSelect").value;
+
+  const r=await db.from("orders")
+   .update({status:status,updated_at:new Date().toISOString()})
+   .eq("id",orderId);
+
+  if(r.error) throw r.error;
+
+  msg("Order status updated successfully.");
+  await loadOrders();
+  await viewOrder(orderId);
+ }catch(e){
+  msg("Status update failed: "+e.message);
+ }
+}
+
+function makeInvoice(orderId){
+ const order=allOrders.find(o=>o.id===orderId);
+ if(!order) return;
+
+ const items=selectedOrderItems;
+ const rows=items.map(i=>`
+  <tr>
+   <td>${safe(i.product_name)}</td>
+   <td>${Number(i.quantity)}</td>
+   <td>₹${money(i.unit_price)}</td>
+   <td>₹${money(i.line_total)}</td>
+  </tr>
+ `).join("");
+
+ document.getElementById("invoiceArea").innerHTML=`
+  <div class="invoice" id="invoicePrint">
+   <h2>KATYAL ENTERPRISES</h2>
+   <h3>ORDER INVOICE</h3>
+   <p><b>Invoice Number:</b> ${safe(order.order_number)}</p>
+   <p><b>Date:</b> ${safe(new Date(order.created_at).toLocaleString("en-IN"))}</p>
+   <hr>
+   <h3>Customer Details</h3>
+   <p><b>Name:</b> ${safe(order.customer_name)}</p>
+   <p><b>Mobile:</b> ${safe(order.whatsapp_number)}</p>
+   <p><b>Address:</b> ${safe(order.delivery_address||"")}</p>
+   <table>
+    <thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+    <tbody>${rows}</tbody>
+   </table>
+   <h3>Grand Total: ₹${money(order.total_amount)}</h3>
+   <p>Thank you for shopping with us!</p>
+  </div>
+  <button class="no-print" onclick="window.print()">PRINT / SAVE INVOICE</button>
+ `;
+
+ document.getElementById("invoiceArea").scrollIntoView({behavior:"smooth"});
 }
 
 async function initialize(){
  try{
   const r=await db.auth.getSession();
   if(r.error) throw r.error;
+
   if(r.data.session){
    await verifyAdmin();
    showDashboard();
@@ -359,4 +558,3 @@ initialize();
 </script>
 </body>
 </html>
-
