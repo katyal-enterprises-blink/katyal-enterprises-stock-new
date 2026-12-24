@@ -244,6 +244,21 @@ async function loadProducts(){
     :(p.image_url?[p.image_url]:[])
   }));
 
+  const orderResult=await db.from("products")
+   .select("id,created_at")
+   .order("created_at",{ascending:false});
+
+  if(!orderResult.error && orderResult.data){
+   const orderMap=new Map(
+    orderResult.data.map((p,index)=>[String(p.id),index])
+   );
+
+   allProducts.sort((a,b)=>
+    (orderMap.get(String(a.id))??Infinity)-
+    (orderMap.get(String(b.id))??Infinity)
+   );
+  }
+
   updateCategorySuggestions();
   renderProducts();
 
